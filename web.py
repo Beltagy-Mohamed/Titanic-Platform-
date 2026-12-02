@@ -1,181 +1,182 @@
-from flask import Flask, render_template, request, redirect, url_for
-import pickle
-import sqlite3
-import pandas as pd
-import numpy as np
+"""Flask application factory; services are launched by the operator, not routes."""
+
+import math
 import os
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from urllib.parse import urlsplit
 
-# from io import BytesIO
+from flask import Flask, current_app, redirect, render_template, request, url_for
+from flask.typing import ResponseReturnValue
 
-# Connect to SQLite database (this will create a new database if it doesn't exist)
-conn = sqlite3.connect("titanic_database.db")
+from model import CLASS_LABELS, EMBARKED_LABELS, SEX_LABELS, JsonSurvivalModel
 
-# Create a cursor object to execute SQL queries
-cursor = conn.cursor()
+ROOT = Path(__file__).resolve().parent
 
-# Define the table schema
-cursor.execute(
-    """
-    CREATE TABLE IF NOT EXISTS predictions (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        pclass INTEGER,
-        gender INTEGER,
-        age INTEGER,
-        sibsp INTEGER,
-        parch INTEGER,
-        fare INTEGER,
-        embarked INTEGER,
-        prediction INTEGER,
-        Probability INTEGER
+
+def _local_path(value: str) -> Path:
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else ROOT / path
+
+
+def _validate_dashboard_url(value: str) -> None:
+    if not value:
+        return
+    try:
+        parsed = urlsplit(value)
+        parsed.port  # urlsplit defers invalid/range port validation until this property is read.
+    except ValueError as error:
+        raise ValueError("TITANIC_DASHBOARD_URL has an invalid host or port") from error
+    if any((parsed.scheme not in ("http", "https"), not parsed.hostname,
+            parsed.username, parsed.password, "\\" in value,
+            any(character.isspace() for character in value))):
+        raise ValueError("TITANIC_DASHBOARD_URL must be an absolute HTTP(S) URL without credentials")
+
+
+def _initialize_database(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS predictions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, pclass INTEGER, gender INTEGER,
+                age REAL, sibsp INTEGER, parch INTEGER, fare REAL, embarked INTEGER,
+                prediction INTEGER, Probability REAL
+            )
+        """)
+
+
+def create_app(config: dict | None = None) -> Flask:
+    """Initialize one app/model/database lifecycle; invalid configuration fails startup."""
+    app = Flask(__name__, root_path=str(ROOT))
+    app.config.from_mapping(
+        MODEL_PATH=os.environ.get("TITANIC_MODEL_PATH", "instance/model.json"),
+        DATABASE=os.environ.get("TITANIC_DATABASE", "instance/predictions.db"),
+        DASHBOARD_URL=os.environ.get("TITANIC_DASHBOARD_URL", ""),
+        MAX_CONTENT_LENGTH=16_384,
     )
-"""
-)
-
-# Commit the changes and close the connection
-conn.commit()
-conn.close()
-
-
-with open("titanic_model.pkl", "rb") as model_file:
-    model = pickle.load(model_file)
-
-app = Flask(__name__)
-
-
-@app.route("/")
-def index():
-    return render_template("index.html", Titanic="Titanic")
+    if config:
+        app.config.update(config)
+    _validate_dashboard_url(app.config["DASHBOARD_URL"])
+    app.extensions["survival_model"] = JsonSurvivalModel.load(_local_path(app.config["MODEL_PATH"]))
+    database = _local_path(app.config["DATABASE"])
+    app.config["DATABASE"] = str(database)
+    _initialize_database(database)
+    app.add_url_rule("/", view_func=index)
+    app.add_url_rule("/about", view_func=about)
+    app.add_url_rule("/team", view_func=contact)
+    app.add_url_rule("/Team", view_func=contact)
+    app.add_url_rule("/dashboard", view_func=dashboard)
+    app.add_url_rule("/predict", view_func=predict, methods=["POST"])
+    app.add_url_rule("/result", view_func=result)
+    return app
 
 
-@app.route("/about")
-def about():
-    return render_template("about.html", About="About")
+def index() -> str:
+    """Render the passenger form using the same categories as model/history."""
+    return render_template("index.html", sex_labels=SEX_LABELS, class_labels=CLASS_LABELS,
+                           embarked_labels=EMBARKED_LABELS)
 
 
-@app.route("/Team")
-def contact():
-    return render_template("team.html", Team="Team")
+def about() -> str:
+    """Explain the educational model and its limitations."""
+    return render_template("about.html")
 
 
-@app.route("/dashboard")
-def dashboard():
-    FLASK_PORT = 5000
-    STREAMLIT_PORT = 8501
-
-    # Run Flask in a separate thread
-    import threading
-
-    flask_thread = threading.Thread(
-        target=app.run, kwargs={"debug": True, "port": FLASK_PORT}
-    )
-    flask_thread.start()
-
-    # Wait for Flask to start before running Streamlit
-    import time
-
-    time.sleep(0)
-
-    # Run Streamlit in a separate thread
-    streamlit_thread = threading.Thread(
-        target=os.system,
-        args=(f"streamlit run streamlit_app.py --server.port {STREAMLIT_PORT}",),
-    )
-    streamlit_thread.start()
-    return redirect("http://localhost:8501/")
+def contact() -> str:
+    """Render original contributor attribution; support both historical URL cases."""
+    return render_template("team.html")
 
 
-@app.route("/predict", methods=["POST"])
-def predict():
-    Pclass = int(request.form["Pclass"])
-    Sex = int(request.form["Gender"])
-    Age = int(request.form["Age"])
-    SibSp = int(request.form["SibSp"])
-    Parch = int(request.form["Parch"])
-    Fare = int(request.form["Fare"])
-    Embarked = int(request.form["Embarked"])
-
-    model_survival = model.predict([[Pclass, Sex, Age, SibSp, Parch, Fare, Embarked]])
-    probs = model.predict_proba(
-        np.array([Pclass, Sex, Age, SibSp, Parch, Fare, Embarked]).reshape(1, -1)
-    )
-    prob = round(probs[0, 1], 2)
-    # Insert data into the database
-    conn = sqlite3.connect("titanic_database.db")
-    cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO predictions (pclass, gender, age, sibsp, parch, fare, embarked, prediction,Probability)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?,?)
-    """,
-        (Pclass, Sex, Age, SibSp, Parch, Fare, Embarked, model_survival[0], prob),
-    )
-    conn.commit()
-    conn.close()
-    return redirect(url_for("result", prediction=model_survival[0], Probability=prob))
+def dashboard() -> ResponseReturnValue:
+    """Link to the separately managed dashboard, never starting a service."""
+    url = current_app.config["DASHBOARD_URL"]
+    return redirect(url) if url else render_template("dashboard.html")
 
 
-@app.route("/result")
-def result():
-    current_prediction = request.args.get("prediction", type=int)
-    current_prob = request.args.get("Probability", type=float)
-    # Fetch recent predictions from the database
-    conn = sqlite3.connect("titanic_database.db")
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM predictions ORDER BY id DESC LIMIT 5")
-    recent_predictions = cursor.fetchall()
-    conn.close()
+def _form_features() -> list[int | float]:
+    fields = [("Pclass", int, 1, 3), ("Gender", int, 0, 1), ("Age", float, 0, 120),
+              ("SibSp", int, 0, 20), ("Parch", int, 0, 20), ("Fare", float, 0, 100_000),
+              ("Embarked", int, 0, 2)]
+    features = []
+    for name, convert, minimum, maximum in fields:
+        try:
+            value = convert(request.form.get(name, ""))
+        except ValueError as error:
+            raise ValueError(f"{name}: enter a valid {'integer' if convert is int else 'number'}") from error
+        if not minimum <= value <= maximum or not math.isfinite(value):
+            raise ValueError(f"{name}: enter a value between {minimum} and {maximum}")
+        features.append(value)
+    return features
 
-    # Convert each prediction to a tuple of integers
-    recent_predictions = [
-        (
-            pred[0],
-            "First Class"
-            if pred[1] == 1
-            else ("Second Class" if pred[1] == 2 else "Third Class"),
-            "Female" if pred[2] else "Male",
-            pred[3],
-            pred[4],
-            pred[5],
-            pred[6],
-            "Cherbourg"
-            if pred[7] == 2
-            else ("Queenstown" if pred[7] == 0 else "Southampton"),
-            "Survived"
-            if int.from_bytes(pred[8], byteorder="big", signed=False)
-            else "Not Survived",
-            pred[9],
-        )
-        for pred in recent_predictions
-    ]
 
-    # Create a DataFrame
-    columns = [
-        "ID",
-        "pclass",
-        "gender",
-        "age",
-        "sibsp",
-        "parch",
-        "fare",
-        "embarked",
-        "prediction",
-        "Probability",
-    ]
-    df = pd.DataFrame(recent_predictions, columns=columns)
+def predict() -> ResponseReturnValue:
+    """Validate submitted features, predict with the configured model, and persist."""
+    try:
+        features = _form_features()
+    except ValueError as error:
+        return render_template("error.html", message=str(error)), 400
+    probability = current_app.extensions["survival_model"].probability(features)
+    survived = int(probability >= 0.5)
+    with closing(sqlite3.connect(current_app.config["DATABASE"])) as connection, connection:
+        cursor = connection.execute("""
+            INSERT INTO predictions (pclass,gender,age,sibsp,parch,fare,embarked,prediction,Probability)
+            VALUES (?,?,?,?,?,?,?,?,?)
+        """, (*features, survived, probability))
+        prediction_id = cursor.lastrowid
+    return redirect(url_for("result", id=prediction_id))
 
-    # Convert the DataFrame to HTML table
-    table_html = df.to_html(index=False)
 
-    return render_template(
-        "result.html",
-        Probability=current_prob,
-        prediction=current_prediction,
-        recent_predictions=recent_predictions,
-        Prediction="Prediction",
-        table_html=table_html,
-    )
+def _prediction_label(value: object) -> str:
+    # Old numpy SQLite adapters stored integer scalars as raw 1/4/8-byte blobs.
+    if isinstance(value, bytes) and len(value) in (1, 4, 8):
+        if value == b"\x00" * len(value):
+            value = 0
+        elif value in (b"\x01" + b"\x00" * (len(value) - 1), b"\x00" * (len(value) - 1) + b"\x01"):
+            value = 1
+    return {0: "Not survived", 1: "Survived"}.get(value, "Unknown")
+
+
+def _history(record_id: int | None = None) -> list[dict]:
+    with closing(sqlite3.connect(current_app.config["DATABASE"])) as connection:
+        connection.row_factory = sqlite3.Row
+        if record_id is None:
+            rows = connection.execute("""
+                SELECT id,pclass,gender,age,sibsp,parch,fare,embarked,prediction,Probability
+                FROM predictions ORDER BY id DESC LIMIT 5
+            """).fetchall()
+        else:
+            rows = connection.execute("""
+                SELECT id,pclass,gender,age,sibsp,parch,fare,embarked,prediction,Probability
+                FROM predictions WHERE id = ?
+            """, (record_id,)).fetchall()
+    history = []
+    for row in rows:
+        record = dict(row)
+        record.update(pclass=CLASS_LABELS.get(row["pclass"], "Unknown"),
+                      gender=SEX_LABELS.get(row["gender"], "Unknown"),
+                      embarked=EMBARKED_LABELS.get(row["embarked"], "Unknown"),
+                      prediction=_prediction_label(row["prediction"]))
+        history.append(record)
+    return history
+
+
+def result() -> ResponseReturnValue:
+    """Render a saved result/history; malformed/missing requested IDs return 400/404."""
+    history = _history()
+    selected = history[0] if history else None
+    if "id" in request.args:
+        record_id = request.args.get("id", type=int)
+        if record_id is None or not 1 <= record_id <= 2**63 - 1:
+            return render_template("error.html", message="Invalid saved prediction ID"), 400
+        selected = next((row for row in history if row["id"] == record_id), None)
+        if selected is None:
+            saved = _history(record_id)
+            if not saved:
+                return render_template("error.html", message="Saved prediction not found"), 404
+            selected = saved[0]
+    return render_template("result.html", recent_predictions=history, latest=selected)
 
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5000)
-    # Specify the ports for Flask and Streamlit
+    create_app().run(host="127.0.0.1", port=5000, debug=False, use_reloader=False)

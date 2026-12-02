@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Results · Titanic{% endblock %}
+{% block content %}
+<h1>Passenger model results</h1>
+{% if latest %}
+<section class="notice" aria-label="Saved result">
+  <h2>{{ latest.prediction }}</h2>
+  <p>Estimated survival probability:
+    {% if latest.Probability is number %}<strong>{{ "%.1f"|format(latest.Probability * 100) }}%</strong>{% else %}Unknown{% endif %}
+  </p>
+  <p>Educational estimate from the configured model, not a validated personal prediction.</p>
+</section>
+<h2>Five most recent saved profiles</h2>
+<div class="table-scroll">
+<table>
+  <caption>Shared local prediction history</caption>
+  <thead><tr><th scope="col">ID</th><th scope="col">Class</th><th scope="col">Sex</th><th scope="col">Age</th><th scope="col">SibSp</th><th scope="col">Parch</th><th scope="col">Fare</th><th scope="col">Embarked</th><th scope="col">Outcome</th><th scope="col">Survival estimate</th></tr></thead>
+  <tbody>{% for row in recent_predictions %}<tr>
+    <td>{{ row.id }}</td><td>{{ row.pclass }}</td><td>{{ row.gender }}</td><td>{{ row.age }}</td>
+    <td>{{ row.sibsp }}</td><td>{{ row.parch }}</td><td>{{ row.fare }}</td><td>{{ row.embarked }}</td><td>{{ row.prediction }}</td>
+    <td>{% if row.Probability is number %}{{ "%.1f"|format(row.Probability * 100) }}%{% else %}Unknown{% endif %}</td>
+  </tr>{% endfor %}</tbody>
+</table>
+</div>
+{% else %}<p>No predictions yet. <a href="{{ url_for('index') }}">Explore a passenger profile</a> to begin.</p>{% endif %}
+{% endblock %}

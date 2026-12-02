@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Explore a passenger profile</h1>
+<p>Use historical passenger features to explore a newly built educational survival
+model. Its probability is a model estimate, not a validated individual outcome.</p>
+<p class="notice">Do not enter private personal data. This local demo shares its recent result history.</p>
+<form method="post" action="{{ url_for('predict') }}">
+  <div class="form-grid">
+    <label>Passenger class
+      <select name="Pclass" required>{% for code,label in class_labels.items() %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</select>
+    </label>
+    <label>Recorded sex
+      <select name="Gender" required>{% for code,label in sex_labels.items() %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</select>
+    </label>
+    <label>Age (years)<input name="Age" type="number" min="0" max="120" step="any" value="28" required></label>
+    <label>Siblings / spouses aboard<input name="SibSp" type="number" min="0" max="20" step="1" value="0" required></label>
+    <label>Parents / children aboard<input name="Parch" type="number" min="0" max="20" step="1" value="0" required></label>
+    <label>Fare (recorded units)<input name="Fare" type="number" min="0" max="100000" step="any" value="20" required></label>
+    <label>Embarkation port
+      <select name="Embarked" required>{% for code,label in embarked_labels.items() %}<option value="{{ code }}"{% if code == 1 %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    </label>
+  </div>
+  <button type="submit">Estimate survival</button>
+</form>
+{% endblock %}

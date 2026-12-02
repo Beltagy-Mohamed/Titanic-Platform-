@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}About · Titanic{% endblock %}
+{% block content %}
+<h1>About the Titanic project</h1>
+<p>This educational project connects historical passenger data exploration with
+a Flask form, SQLite history and a separately operated Streamlit dashboard.</p>
+<h2>What the model means</h2>
+<p>The application uses an explicitly rebuilt logistic model with a versioned
+numeric JSON contract. It does not load the historical pickle. No predictive
+accuracy, calibration or production-readiness claim is made.</p>
+<p>The recorded binary sex categories, missing data and passenger sample limit
+what can be inferred. Associations in this dataset are not causal explanations
+or appropriate inputs to personal, employment, medical or safety decisions.</p>
+<h2>Data provenance</h2>
+<p>The included CSV's original acquisition and redistribution terms are not
+established here. Review the README and record approved source and license
+provenance before distributing a model or deploying.</p>
+{% endblock %}

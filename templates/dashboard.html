@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Dashboard setup · Titanic{% endblock %}
+{% block content %}
+<h1>Titanic dashboard setup</h1>
+<p>The dashboard is a separately managed Streamlit service. An operator must
+start it once and set <code>TITANIC_DASHBOARD_URL</code> to its browser-reachable
+HTTP(S) URL before starting Flask.</p>
+<p>This page never starts a server. See the README for the two launch commands.
+Use a public/proxied address for remote visitors, not their computer's localhost.</p>
+{% endblock %}
